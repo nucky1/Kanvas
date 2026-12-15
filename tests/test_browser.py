@@ -363,6 +363,31 @@ class BrowserSmokeTests(unittest.TestCase):
                    timeout=5)
         self.assertEqual(self.page.logged(), [])
 
+    def test_sprint_agenda_shows_holidays_and_live_review_progress(self):
+        today = kanvas.date.today()
+        weekday = today.weekday()
+        days = kanvas.sprint_week(today - kanvas.timedelta(days=weekday))
+        day_index = min(weekday, 4)
+        request = {"today": days[day_index], "targets": ["BE-03"], "capacity": 2}
+        holiday = days[(day_index + 1) % 5]
+        kanvas.mutate(self.path, lambda board: kanvas.plan_sprint(board, request, days, {holiday: "Feriado"}, []))
+        self.load()
+        self.page.js("document.querySelector('#sprint-open').click()")
+        agenda = "document.querySelector('dialog.sprint')"
+        self.page.js(f"{agenda}.querySelectorAll('.sprint-days button')[{day_index}].click()")
+        text = self.page.js(f"{agenda}.innerText")
+        for label in ("City search endpoint", "Feriado"):
+            self.assertIn(label, text)
+        self.cli("finish", "BE-03", "-m", "Completed the city search")
+        self.until("live progress and completion note", f"{agenda}.innerText.includes('1 in review') && "
+                   f"{agenda}.innerText.includes('Completed the city search')")
+        if weekday < 5:
+            self.assertIn("Today's plan", text)
+            self.page.js(f"[...{agenda}.querySelectorAll('button')].find(b => b.textContent === 'Refine sprint').click()")
+            self.until("the refinement fields", f"{agenda}.querySelector('input[type=number]')?.value === '2' && "
+                       f"{agenda}.querySelector('.pick-chip .cid')?.textContent === 'BE-03'")
+        self.assertEqual(self.page.logged(), [])
+
     def test_a_task_started_in_the_board_names_the_human_until_an_agent_takes_it_over(self):
         self.load()
         self.open_task("FE-04")

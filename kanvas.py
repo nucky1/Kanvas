@@ -31,7 +31,7 @@ import urllib.request
 import webbrowser
 from collections import Counter
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, unquote, urlparse
@@ -589,8 +589,13 @@ def depends_on(board, task_id, target_id):
 def next_id(board, prefix):
     prefix = prefix.upper()
     highest = 0
-    for t in board["tasks"]:
-        head, _, num = t["id"].rpartition("-")
+    ids = {t["id"] for t in board["tasks"]}
+    for sprint in board.get("sprints", {}).values():
+        ids.update(sprint["targets"])
+        for planned in sprint["days"].values():
+            ids.update(planned)
+    for tid in ids:
+        head, _, num = tid.rpartition("-")
         if head.upper() == prefix and num.isascii() and num.isdigit():
             highest = max(highest, int(num))
     return f"{prefix}-{highest + 1:02d}"
@@ -841,6 +846,148 @@ def board_path(args, must_exist=True):
 
 def actor(args):
     return getattr(args, "as_name", None) or os.environ.get("KANVAS_AGENT") or "agent"
+
+
+def sprint_date(value):
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise KanvasError("Use dates in YYYY-MM-DD format")
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise KanvasError(f"Invalid date: {value}")
+
+
+def sprint_week(monday):
+    return [(monday + timedelta(days=i)).isoformat() for i in range(5)]
+
+
+def sprint_holidays(days):
+    """Look up nationwide holidays and tourist days on the server."""
+    holidays, unavailable = {}, []
+    for year in sorted({day[:4] for day in days}):
+        try:
+            with urllib.request.urlopen(f"https://api.argentinadatos.com/v1/feriados/{year}", timeout=4) as r:
+                entries = json.loads(r.read(128 * 1024))
+            if not isinstance(entries, list) or not entries:
+                raise ValueError("No holiday data")
+            for entry in entries:
+                day = sprint_date(entry["fecha"]).isoformat()
+                name = entry["nombre"]
+                if not isinstance(name, str) or not name.strip():
+                    raise ValueError("Holiday name missing")
+                if day in days:
+                    holidays[day] = name
+        except (OSError, ValueError, KeyError, TypeError, KanvasError):
+            unavailable.append(year)
+            holidays = {day: name for day, name in holidays.items() if day[:4] != year}
+    return holidays, unavailable
+
+
+def plan_sprint(board, request, days, holidays, unavailable):
+    """Schedule whole delivery chains in priority order, with dependencies first."""
+    week = days[0]
+    today = request["today"]
+    capacity = request.get("capacity")
+    targets = request.get("targets")
+    days_off = request.get("days_off", [])
+    if type(capacity) is not int or not 1 <= capacity <= 20:
+        raise KanvasError("Choose between 1 and 20 tasks per day")
+    if not isinstance(targets, list) or not targets or not all(isinstance(t, str) for t in targets):
+        raise KanvasError("Select at least one delivery task")
+    if not isinstance(days_off, list) or not all(day in days for day in days_off):
+        raise KanvasError("Days off must be within the sprint")
+
+    sprints = board.setdefault("sprints", {})
+    if not isinstance(sprints, dict):
+        raise KanvasError("Board 'sprints' must be an object")
+    previous = sprints.get(week, {})
+    if previous.get("revision") != request.get("revision"):
+        raise KanvasError("This sprint changed. Reopen the planner to get the latest plan.")
+    holidays = {**{d: n for d, n in previous.get("holidays", {}).items() if d[:4] in unavailable}, **holidays}
+    workdays = [d for d in days if d >= today and d not in holidays and d not in days_off]
+    if today > days[-1]:
+        raise KanvasError("This sprint has already ended")
+
+    tasks = task_map(board)
+    priorities = list(dict.fromkeys(t.upper() for t in targets))
+    for target in priorities:
+        if target not in tasks:
+            raise KanvasError(f"Delivery task {target} was removed. Select another task.")
+    old_days = previous.get("days", {})
+    assignments = {day: list(old_days.get(day, [])) if day < today else [] for day in days}
+    # Keep work already finished or awaiting review visible when refining today's plan.
+    if today in assignments:
+        assignments[today] = [tid for tid in old_days.get(today, []) if tid in tasks and
+                              tasks[tid]["state"] in ("done", "review")]
+    scheduled = set(assignments.get(today, []))
+    deferred = []
+
+    def visit(tid, chain, seen, visiting):
+        if tid in visiting:
+            raise KanvasError(f"Dependency cycle at {tid}")
+        if tid in seen or tid in scheduled:
+            return
+        t = tasks.get(tid)
+        if t is None:
+            raise KanvasError(f"Missing task {tid}")
+        if t["state"] == "done":
+            return
+        if t["state"] not in ("todo", "doing", "review"):
+            raise KanvasError(f"{tid} needs approval")
+        visiting.add(tid)
+        for dep in t["deps"]:
+            visit(dep.upper(), chain, seen, visiting)
+        visiting.remove(tid)
+        seen.add(tid)
+        chain.append(tid)
+
+    for target in priorities:
+        chain = []
+        try:
+            visit(target, chain, set(), set())
+        except (KanvasError, RecursionError) as e:
+            deferred.append({"id": target, "reason": str(e)})
+            continue
+        slots = [day for day in workdays for _ in range(capacity - len(assignments[day]))]
+        if len(chain) > len(slots):
+            deferred.append({"id": target, "reason": f"Needs {len(chain)} task slots, {len(slots)} available"})
+            continue
+        for day, tid in zip(slots, chain):
+            assignments[day].append(tid)
+        scheduled.update(chain)
+
+    sprints[week] = {
+        "revision": previous.get("revision", 0) + 1,
+        "capacity": capacity, "targets": priorities, "days_off": days_off,
+        "holidays": holidays, "unavailable": unavailable,
+        "days": assignments, "deferred": deferred,
+    }
+    return sprints[week]
+
+
+def cmd_sprint(args):
+    board = load_board(board_path(args))
+    day = sprint_date(args.date) if args.date else date.today()
+    iso = day.isoformat()
+    monday = (day - timedelta(days=day.weekday())).isoformat()
+    sprint = board.get("sprints", {}).get(monday)
+    if sprint is None:
+        print("No sprint for this week. Open Sprint in the browser to plan it.")
+        return
+    print(f"Plan for {iso}")
+    tasks = task_map(board)
+    planned = sprint["days"].get(iso, [])
+    if day.weekday() >= 5 or iso in sprint["holidays"] or iso in sprint["days_off"]:
+        print(sprint["holidays"].get(iso, "Day off"))
+    rows = [tasks[tid] for tid in planned if tid in tasks]
+    for task in rows:
+        print(f"  {task['id']}  [{view_state(task, tasks)}] {task['title']}")
+        if task["state"] in ("review", "done") and task["notes"]:
+            print(_indent(task["notes"][-1].get("text", ""), "    "))
+    for item in sprint["deferred"]:
+        print(f"  Deferred {item['id']} — {item['reason']}")
+    counts = Counter(task["state"] for task in rows)
+    print(f"Progress: {counts['done']}/{len(planned)} done, {counts['review']} in review")
 
 
 def read_input(value, use_stdin=False, file_path=None, what="text"):
@@ -2535,11 +2682,35 @@ class BoardHandler(BaseHTTPRequestHandler):
         info = {"urls": urls, "qr": qr_svg(urls[0]) if urls else None, "manage": self._may_manage()}
         self._send(200, json.dumps(info).encode("utf-8"))
 
+    def _plan_sprint(self, path):
+        text = self._read_json()
+        if text is None:
+            return
+        try:
+            request = json.loads(text)
+            if not isinstance(request, dict):
+                raise KanvasError("Expected a sprint plan")
+            monday = sprint_date(request.get("week"))
+            today = sprint_date(request.get("today"))
+            if monday.weekday() != 0:
+                raise KanvasError("A sprint must start on a Monday")
+            days = sprint_week(monday)
+            if today.isoformat() > days[-1]:
+                raise KanvasError("This sprint has already ended")
+            holidays, unavailable = sprint_holidays(days)
+            mutate(path, lambda board: plan_sprint(board, request, days, holidays, unavailable))
+        except (KanvasError, ValueError, OverflowError, OSError) as e:
+            return self._error(400, str(e))
+        return self._send(200, b"{}")
+
     def do_POST(self):
         """Opens another project's board here, for `kanvas serve` in that project, or opens the boards to phones."""
         if not self._host_allowed():
             return self._error(403, "Host not allowed")
         parts = self._route()
+        if parts[1:] == ["api", "sprint"]:
+            path = self.server.board_path(parts[0])
+            return self._plan_sprint(path) if path else self._error(404, "Board not found")
         if parts[1:] == ["api", "files"] and self.server.board_path(parts[0]) is not None:
             return self._upload_image(self.server.board_path(parts[0]))
         if parts[1:] == ["api", "phone"] and self.server.board_path(parts[0]) is not None:
@@ -3121,6 +3292,8 @@ def build_parser():
     add("ready", cmd_ready, "tasks that can be started now")
     add("blocked", cmd_blocked, "blocked tasks and what they wait on")
     add("check", cmd_check, "validate the board (exit code 1 on errors)")
+    p = add("sprint", cmd_sprint, "show the sprint's daily plan and live progress")
+    p.add_argument("--date", help="plan date in YYYY-MM-DD format (default: today)")
 
     p = add("start", cmd_start, "start a ready task (todo -> doing), or take over one the human started in the board")
     p.add_argument("id")

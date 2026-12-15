@@ -490,6 +490,21 @@ body.picking .card { cursor: pointer; }
 body.multi .zoombar { display: none; }
 .card.pick-off, .kcard.pick-off { opacity: .3; cursor: not-allowed !important; }
 .dlg-actions { display: flex; flex-direction: row-reverse; gap: 8px; margin-top: 4px; }
+dialog.sprint { width: min(720px, calc(100vw - 24px)); max-height: calc(var(--vv-height, 100dvh) - 16px); }
+.sprint-nav, .sprint-days, .sprint-off { display: flex; gap: 6px; flex-wrap: wrap; }
+.sprint-nav { align-items: center; justify-content: space-between; }
+.sprint-days > button { flex: 1 1 85px; }
+.sprint-days small { display: block; color: var(--muted); }
+.sprint-days [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.sprint-section { display: grid; gap: 8px; border-top: 1px solid var(--border); padding-top: 12px; }
+.sprint-section h4 { margin: 0; }
+.sprint-section ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 5px; }
+.sprint-row { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
+.sprint-row button { text-align: left; }
+.sprint-row small { color: var(--muted); text-align: right; }
+.sprint progress { width: 100%; accent-color: var(--accent); }
+.sprint-summary { white-space: pre-wrap; overflow-wrap: anywhere; }
+#sprint-open { white-space: nowrap; }
 .group-rows { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow-y: auto; }
 .group-row { display: grid; grid-template-columns: 14px 1fr 64px auto; gap: 8px; align-items: center; }
 .group-row .cid { text-align: center; }
@@ -661,6 +676,7 @@ dialog.dlg[open]:has(> form > .help) { display: flex; flex-direction: column; }
   .brand { order: 1; flex: 1 1 0; min-width: 0; }
   .board-title { max-width: 100%; }
   .seg { order: 2; }
+  #sprint-open { order: 2; }
   #display, #inbox { order: 3; }
   #new-task { order: 4; }
   header.top > .spacer { order: 5; flex: 0 0 100%; height: 6px; }
@@ -810,6 +826,7 @@ dialog.dlg[open]:has(> form > .help) { display: flex; flex-direction: column; }
       <button id="view-graph" data-icon="graph" data-tip="Dependency graph" data-key="G" aria-label="Graph"><span class="lbl">Graph</span></button>
       <button id="view-board" data-icon="columns" data-tip="Board by state" data-key="B" aria-label="Board"><span class="lbl">Board</span></button>
     </div>
+    <button id="sprint-open" aria-haspopup="dialog">Sprint</button>
     <button id="display" data-icon="sliders" data-tip="Direction, card order, finished tasks and theme" aria-haspopup="dialog" aria-expanded="false" aria-label="Display options"><span class="lbl">Display</span></button>
     <button id="inbox" aria-haspopup="dialog" aria-expanded="false" hidden></button>
   </div>
@@ -1208,10 +1225,14 @@ function reaches(b, from, to) {
 function nextId(b, prefix) {
   prefix = prefix.toUpperCase();
   let n = 0;
-  for (const t of b.tasks) {
-    const i = t.id.lastIndexOf("-");
-    const num = t.id.slice(i + 1);
-    if (i > 0 && t.id.slice(0, i).toUpperCase() === prefix && /^\d+$/.test(num)) n = Math.max(n, +num);
+  const ids = new Set(b.tasks.map((t) => t.id));
+  for (const sprint of Object.values(b.sprints || {})) {
+    for (const id of [...sprint.targets, ...Object.values(sprint.days).flat()]) ids.add(id);
+  }
+  for (const id of ids) {
+    const i = id.lastIndexOf("-");
+    const num = id.slice(i + 1);
+    if (i > 0 && id.slice(0, i).toUpperCase() === prefix && /^\d+$/.test(num)) n = Math.max(n, +num);
   }
   return `${prefix}-${String(n + 1).padStart(2, "0")}`;
 }
@@ -2659,6 +2680,7 @@ function render() {
   else renderKanban();
   if (picking) applyPick();
   applyMulti();
+  if (sprintDialog?.open && !sprintEditing) renderSprint();
   // The board view draws its cards anew, and the focus moves to the new card.
   if (focused?.matches(".kcard") && !focused.isConnected) { const el = shownCard(focused.dataset.id); if (el) focusCard(el); }
 }
@@ -4419,6 +4441,170 @@ function showDialog(dlg) {
   else (dlg.querySelector("input:not([type=checkbox]), textarea, select") || dlg.querySelector("button[value=ok]") || dlg).focus();
 }
 
+const sprintDateFormat = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+let sprintDialog = null, sprintEditing = false, sprintSaving = false, sprintDay, sprintFollowsToday, sprintLastToday;
+
+function sprintToday() {
+  const now = new Date();
+  return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
+}
+
+function sprintShift(day, offset) {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+function sprintMonday(day) {
+  return sprintShift(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
+}
+
+function sprintDateLabel(day) {
+  return sprintDateFormat.format(new Date(`${day}T00:00:00Z`));
+}
+
+function openSprint() {
+  if (!board || sprintDialog || picking) return;
+  sprintDay = sprintToday();
+  sprintFollowsToday = true;
+  const dlg = sprintDialog = h("dialog", { class: "dlg sprint", tabindex: "-1", "aria-label": "Sprint" });
+  dlg.addEventListener("cancel", (event) => { if (sprintSaving) event.preventDefault(); });
+  dlg.addEventListener("close", () => {
+    clearInterval(timer);
+    dlg.remove();
+    sprintDialog = null;
+    sprintEditing = false;
+  });
+  const timer = setInterval(() => {
+    if (!sprintEditing && sprintLastToday !== sprintToday()) renderSprint();
+  }, 15000);
+  document.body.append(dlg);
+  renderSprint();
+  showDialog(dlg);
+}
+
+function renderSprint() {
+  const today = sprintLastToday = sprintToday();
+  if (sprintFollowsToday) sprintDay = today;
+  const week = sprintMonday(sprintDay);
+  const days = Array.from({ length: 5 }, (_, i) => sprintShift(week, i));
+  const sprint = board.sprints?.[week];
+  const editable = store?.kind === "server" && days[4] >= today;
+  const move = (day, follow = false) => { sprintDay = day; sprintFollowsToday = follow; renderSprint(); };
+  const button = (label, action, props = {}) => h("button", { type: "button", onclick: action, ...props }, label);
+  const nav = h("div", { class: "sprint-nav" },
+    button("‹", () => move(sprintShift(week, -7)), { "aria-label": "Previous week" }),
+    h("strong", {}, `${sprintDateLabel(week)} – ${sprintDateLabel(days[4])}`),
+    button("›", () => move(sprintShift(week, 7)), { "aria-label": "Next week" }),
+    button("Today", () => move(today, true)));
+  const dayOff = (day) => sprint?.holidays[day] || (sprint?.days_off.includes(day) ? "Day off" : "");
+  const calendar = h("div", { class: "sprint-days", role: "group", "aria-label": "Sprint days" },
+    days.map((day) => button([sprintDateLabel(day), h("small", {}, dayOff(day) ||
+      (sprint ? `${sprint.days[day].length} planned` : ""))], () => move(day, day === today),
+      { "aria-pressed": String(day === sprintDay) })));
+  const close = button("Close", () => sprintDialog.close());
+  const action = editable ? button(sprint ? "Refine sprint" : "Plan sprint", () => editSprint(week, days, sprint), { class: "primary" }) : null;
+  const content = sprint ? sprintAgenda(sprint, days, dayOff, today)
+    : [h("p", {}, "No sprint planned for this week."),
+       store?.kind !== "server" ? h("p", {}, "Open with Kanvas serve to plan a sprint and check holidays.") : null];
+  const focusLabel = sprintDialog.contains(document.activeElement) && document.activeElement.getAttribute("aria-label");
+  sprintDialog.replaceChildren(h("form", { method: "dialog" }, h("h3", {}, "Sprint"), nav, calendar, content,
+    h("div", { class: "dlg-actions" }, action, close)));
+  if (focusLabel) {
+    [...sprintDialog.querySelectorAll("button")].find((el) => el.getAttribute("aria-label") === focusLabel)?.focus();
+  }
+}
+
+function sprintAgenda(sprint, days, dayOff, today) {
+  const latest = new Map(Object.entries(sprint.days).flatMap(([day, ids]) => ids.map((id) => [id, day])));
+  const ids = sprint.days[sprintDay] || [];
+  const rows = ids.map((id) => ({ id, task: get(id) }));
+  const done = rows.filter(({ task }) => task?.state === "done").length;
+  const review = rows.filter(({ task }) => task?.state === "review").length;
+  const taskLink = (id) => {
+    const task = get(id);
+    return task ? h("button", { class: "link", type: "button", onclick: () => {
+      sprintDialog.close();
+      showCard(task.id);
+    } }, `${task.id} · ${task.title}`) : h("span", {}, id);
+  };
+  const line = (id, status) => h("div", { class: "sprint-row" }, taskLink(id), h("small", {}, status));
+  const deferred = new Map(sprint.deferred.map(({ id, reason }) => [id, reason]));
+  return [
+    sprint.unavailable.length ? h("p", { role: "status" },
+      `Could not verify holidays for ${sprint.unavailable.join(", ")}. Refine to retry or add days off.`) : null,
+    h("section", { class: "sprint-section" },
+      h("h4", {}, sprintDay === today ? "Today's plan" : sprintDateLabel(sprintDay)),
+      dayOff(sprintDay) || !days.includes(sprintDay) ? h("p", {}, dayOff(sprintDay) || "Weekend") : null,
+      rows.length ? h("ul", {}, rows.map(({ id, task }) => h("li", {},
+        line(id, task ? LABEL[vstate(task)] : "Removed")))) :
+        h("p", {}, "No tasks scheduled."),
+      h("h4", {}, "Progress"),
+      h("progress", { max: rows.length || 1, value: done, "aria-label": "Tasks done" }),
+      h("p", {}, `${done} of ${rows.length} done · ${review} in review`),
+      rows.filter(({ task }) => task && ["review", "done"].includes(task.state) && task.notes.length)
+        .map(({ task }) => h("div", { class: "sprint-summary" }, h("strong", {}, task.id),
+          h("p", {}, task.notes[task.notes.length - 1].text)))),
+    h("section", { class: "sprint-section" }, h("h4", {}, "Deliverables in priority order"),
+      h("ul", {}, sprint.targets.map((id) => h("li", {}, line(id, deferred.get(id) ||
+        (get(id)?.state === "done" ? "Done" : latest.has(id) ? sprintDateLabel(latest.get(id)) : "Removed")))))),
+  ];
+}
+
+function editSprint(week, days, sprint) {
+  sprintEditing = true;
+  const dlg = sprintDialog;
+  const picker = taskPicker({ chosen: sprint?.targets, label: "Find a delivery task", placeholder: "Find a delivery task", priority: true });
+  const capacity = h("input", { type: "number", min: 1, max: 20, value: sprint?.capacity ?? 3, required: true });
+  const off = days.map((day) => h("input", { type: "checkbox", value: day, checked: sprint?.days_off.includes(day) }));
+  const status = h("p", { role: "status" });
+  const save = h("button", { class: "primary" }, "Save plan");
+  const cancel = h("button", { type: "button", onclick: () => { sprintEditing = false; renderSprint(); } }, "Back");
+  const form = h("form", { method: "dialog" },
+    h("h3", {}, sprint ? "Refine sprint" : "Plan sprint"),
+    h("label", { class: "field" }, "Tasks per day", capacity),
+    h("div", { class: "field" }, "Deliverables in priority order", picker.el,
+      h("span", { class: "hint" }, "Choose tasks that represent a finished feature. Kanvas schedules their dependencies first.")),
+    h("div", { class: "field" }, "Additional days off",
+      h("div", { class: "sprint-off" }, days.map((day, i) => h("label", { class: "check" }, off[i], sprintDateLabel(day)))),
+      h("span", { class: "hint" }, "Kanvas checks national holidays and tourist days in Argentina when you save.")),
+    status, h("div", { class: "dlg-actions" }, save, cancel));
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (save.disabled) return;
+    if (!picker.ids.length) { status.textContent = "Select at least one delivery task."; return; }
+    const source = store;
+    sprintSaving = true;
+    save.disabled = cancel.disabled = true;
+    status.textContent = "Checking holidays and scheduling tasks…";
+    try {
+      await saveQueue;
+      const response = await fetch("api/sprint", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ week, today: sprintToday(), capacity: capacity.valueAsNumber,
+          days_off: off.filter((input) => input.checked).map((input) => input.value),
+          targets: picker.ids, revision: sprint?.revision }),
+      });
+      if (!response.ok) throw new Error((await response.json()).error || `Server answered ${response.status}`);
+      const currentWrites = writes;
+      const fresh = await source.poll();
+      if (store === source && fresh && !pending && writes === currentWrites) {
+        fresh.accept();
+        applyRemote(fresh.board);
+      }
+      sprintEditing = false;
+      renderSprint();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      sprintSaving = false;
+      save.disabled = cancel.disabled = false;
+    }
+  });
+  dlg.replaceChildren(form);
+  capacity.focus();
+}
+
 // The board's address for phones on Tailscale, as a QR code; opens Kanvas to phones first if needed.
 function phoneDialog() {
   const body = h("div", { class: "phone" });
@@ -4453,7 +4639,7 @@ function phoneDialog() {
 // Multi-select of tasks: chips for the chosen ones above a filtered list, or
 // clicks on the graph. `reason(t)` explains why t cannot be chosen, or returns null.
 let pickers = 0;
-function taskPicker({ chosen = [], placeholder, label, prompt, reason = () => null, onChange = () => {} }) {
+function taskPicker({ chosen = [], placeholder, label, prompt, priority = false, reason = () => null, onChange = () => {} }) {
   const picked = chosen.map(get).filter(Boolean).map((t) => t.id);
   const uid = `picker-${++pickers}`;
   const input = h("input", { autocomplete: "off", placeholder, "aria-label": label, role: "combobox", "aria-expanded": "false", "aria-autocomplete": "list", "aria-controls": `${uid}-list` });
@@ -4464,10 +4650,15 @@ function taskPicker({ chosen = [], placeholder, label, prompt, reason = () => nu
 
   const drawChips = () => {
     for (let i = picked.length - 1; i >= 0; i--) if (!get(picked[i])) picked.splice(i, 1);
-    box.replaceChildren(...picked.map((id) => {
+    box.replaceChildren(...picked.map((id, i) => {
       const t = get(id);
       return h("span", { class: `pick-chip s-${vstate(t)}`, title: `${t.id} · ${t.title}` },
         h("span", { class: "dot" }), h("span", { class: "cid" }, t.id), h("span", { class: "t" }, t.title),
+        priority && i > 0 ? h("button", { type: "button", "aria-label": `Raise priority of ${id}`, onclick: () => {
+          [picked[i - 1], picked[i]] = [picked[i], picked[i - 1]];
+          drawChips();
+          box.querySelectorAll(".pick-chip")[i - 1].querySelector("button").focus();
+        } }, "↑") : null,
         h("button", { type: "button", "aria-label": `Remove ${t.id}`, onclick: () => { picked.splice(picked.indexOf(id), 1); drawChips(); drawList(); input.focus(); } }, icon("x")));
     }), input);
     onChange();
@@ -4533,7 +4724,7 @@ function taskPicker({ chosen = [], placeholder, label, prompt, reason = () => nu
     reset: (ids) => { picked.splice(0, picked.length, ...ids); drawChips(); },
   };
   const graphBtn = h("button", { type: "button", class: "ghost pick-graph", onclick: (e) => pickOnGraph(self, e.target.closest("dialog")) }, icon("graph"), "Pick on graph");
-  self.el = h("div", { class: "picker" }, box, list, graphBtn);
+  self.el = h("div", { class: "picker" }, box, list, priority ? null : graphBtn);
   drawChips();
   return self;
 }
@@ -5749,6 +5940,7 @@ function setupChrome() {
   setupImages();
   $("#view-graph").onclick = () => setView("graph");
   $("#view-board").onclick = () => setView("board");
+  $("#sprint-open").onclick = openSprint;
   phone.addEventListener("change", () => { if (board && !picking && ui.view !== prefs[viewPref()]) setView(prefs[viewPref()], false); });
   // Phone keyboards shrink only the visual viewport, so dialogs size themselves to it.
   const vv = window.visualViewport;

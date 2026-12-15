@@ -2482,6 +2482,51 @@ class ServerTests(TempBoard):
         return self.request("DELETE", "/api/boards/" + (name or self.name), b"{}",
                             headers if headers is not None else {"Content-Type": "application/json"})
 
+    def test_sprint_schedules_deliveries_and_refines_after_progress(self):
+        monday = "2026-12-07"
+        holiday = "2026-12-08"
+        wednesday = "2026-12-09"
+        request = {"week": monday, "today": monday, "capacity": 1,
+                   "targets": ["DV-03", "DV-04"], "days_off": ["2026-12-11"]}
+
+        def plan():
+            return self.request("POST", f"/{self.name}/api/sprint", json.dumps(request),
+                                {"Content-Type": "application/json"})
+
+        with mock.patch.object(kanvas, "sprint_holidays", return_value=({holiday: "Feriado"}, [])):
+            self.assertEqual(plan()[0], 200)
+            sprint = self.board()["sprints"][monday]
+            self.assertEqual(sprint["days"][monday], ["DV-02"])
+            self.assertEqual(sprint["days"][holiday], [])
+            self.assertEqual(sprint["days"][wednesday], ["DV-03"])
+            self.assertEqual(sprint["days"]["2026-12-11"], [])
+            self.assertEqual(sprint["deferred"], [{"id": "DV-04", "reason": "DV-04 needs approval"}])
+            self.assertEqual(plan()[0], 400)  # Stale planner cannot overwrite the saved sprint.
+
+        self.run_cli("start", "DV-02")
+        self.run_cli("finish", "DV-02", "-m", "First slice is ready")
+        _, output, _ = self.run_cli("sprint", "--date", monday)
+        self.assertIn("First slice is ready", output)
+        self.assertIn("0/1 done, 1 in review", output)
+
+        request.update(today=wednesday, capacity=2, revision=1)
+        with mock.patch.object(kanvas, "sprint_holidays", return_value=({}, ["2026"])):
+            self.assertEqual(plan()[0], 200)
+        sprint = self.board()["sprints"][monday]
+        self.assertEqual(sprint["days"][monday], ["DV-02"])
+        self.assertEqual(sprint["days"][wednesday], ["DV-02", "DV-03"])
+        self.assertEqual(sprint["holidays"], {holiday: "Feriado"})
+
+    def test_sprint_uses_capacity_for_a_complete_lower_priority_delivery(self):
+        board = self.board()
+        board["tasks"].append(task("DV-05"))
+        monday = "2026-12-07"
+        request = {"today": monday, "capacity": 1, "targets": ["DV-03", "DV-05"]}
+        days = kanvas.sprint_week(kanvas.sprint_date(monday))
+        sprint = kanvas.plan_sprint(board, request, days, dict.fromkeys(days[1:], "Day off"), [])
+        self.assertEqual(sprint["days"][monday], ["DV-05"])
+        self.assertEqual(sprint["deferred"][0]["id"], "DV-03")
+
     def test_close_forgets_the_board_and_keeps_its_file(self):
         self.server.remember = os.path.join(self.dir, "state", "boards.json")
         other = self.other_project()

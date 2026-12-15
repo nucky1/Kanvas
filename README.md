@@ -135,6 +135,14 @@ Agents may propose tasks and groups, start ready tasks, finish or pause tasks in
 
 Each task in progress shows who started it. A task you start in the board shows you, and agents leave it alone until you ask one to work on it; that agent's `start` then takes it over.
 
+## Weekly sprints
+
+In a board opened with `kanvas serve`, choose **Sprint → Plan sprint**. Pick a task for each deliverable, put the most important one first and set how many tasks fit in a day. Kanvas schedules approved dependency chains from Monday to Friday. When a chain needs approval or exceeds the remaining capacity, the plan shows why it was deferred.
+
+Kanvas checks national holidays and tourist days in Argentina through [ArgentinaDatos](https://argentinadatos.com/docs/operations/get-feriados). Mark additional days off for your team in the same form. **Refine sprint** lets you revise the remaining schedule, reorder deliverables and retry the calendar lookup if the service was unavailable.
+
+**Today** opens the day's agenda. Progress updates as tasks move into review or are marked done, with their notes visible alongside the counts. Use `kanvas sprint` to see the same day's plan and progress in the terminal.
+
 ## The board
 
 ![Reviewing a finished task](img/review.png)
