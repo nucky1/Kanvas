@@ -1,0 +1,14 @@
+{
+  "name": "kanvas-fork",
+  "description": "Claude Code plugin for the Kanvas sprint edition.",
+  "owner": {
+    "name": "nucky1"
+  },
+  "plugins": [
+    {
+      "name": "kanvas",
+      "source": "./",
+      "description": "Plan and track project work on a Kanvas board."
+    }
+  ]
+}

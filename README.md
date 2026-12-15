@@ -23,6 +23,8 @@ AI agents do their best work in a terminal, but a project needs a plan that outl
 
 ## Quick start
 
+For the sprint edition in this fork, follow the [Claude Code setup](#install-the-sprint-edition-with-claude-code).
+
 ### The easy way: let your agent set it up
 
 The easiest way to start is just to open Claude Code, Codex, Cursor, Gemini CLI or OpenCode in your project's folder and paste into the chat:
@@ -111,6 +113,44 @@ uv tool upgrade kanvas-board
 ```
 
 `kanvas status` and `kanvas serve` remind you when a project's copy differs from the installed `kanvas`: they suggest `kanvas init` when the copy is older, and `uv tool upgrade kanvas-board` when it is newer.
+
+### Install the sprint edition with Claude Code
+
+Clone this fork beside your work repo. The examples assume that the checkout is at `../Kanvas` relative to the work repo.
+
+```bash
+git clone --branch feature/weekly-sprints https://github.com/nucky1/Kanvas.git
+cd your-work-repo
+python ../Kanvas/kanvas.py init .
+python .agents/skills/kanvas/kanvas.py serve
+```
+
+`init` creates `kanvas.json` and installs the CLI and the Claude Code skill in the project. Use `python3` if your system uses that command. Open Claude Code from the work repo and use `/kanvas` to start working with the board. Open **Sprint** in the browser to plan the week.
+
+If your team manages Claude Code skills with the [Skills CLI](https://github.com/vercel-labs/skills/blob/main/docs/commands.md), you can install or refresh the skill from the same checkout. Run this from the work repo.
+
+```bash
+npx skills add ../Kanvas/skill --skill kanvas --agent claude-code --copy --yes
+```
+
+To use Kanvas as a [Claude Code plugin](https://code.claude.com/docs/en/plugins/create-marketplace), register the checkout as a marketplace and install the plugin for the work repo.
+
+```bash
+claude plugin marketplace add ../Kanvas
+claude plugin install kanvas@kanvas-fork --scope local
+```
+
+Open a new Claude Code session in the work repo and use `/kanvas:kanvas`. The plugin and Skills CLI distribute the same skill. Both use the board and CLI set up by `init`.
+
+#### Bring in Jira Cloud issues
+
+Add the [Atlassian MCP server](https://support.atlassian.com/atlassian-ai-gateway/docs/get-started-with-the-atlassian-remote-mcp-server) from the work repo.
+
+```bash
+claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp
+```
+
+Run `/mcp` in Claude Code and authorize your Atlassian site. Ask Claude to read the issues for your sprint or Jira filter and propose them in Kanvas. Keep each issue key and link in its proposal and skip keys already on the board. Use Jira priority to order the proposals and carry over dependencies between the imported issues. This workflow imports issues on demand.
 
 ## How it works
 

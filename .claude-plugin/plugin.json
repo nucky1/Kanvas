@@ -1,0 +1,8 @@
+{
+  "name": "kanvas",
+  "version": "0.1.0",
+  "description": "Plan and track project work on a Kanvas board.",
+  "author": { "name": "nucky1" },
+  "skills": "./skill",
+  "license": "MIT"
+}
