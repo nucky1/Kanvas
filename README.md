@@ -142,6 +142,8 @@ claude plugin install kanvas@kanvas-fork --scope local
 
 Open a new Claude Code session in the work repo and use `/kanvas:kanvas`. The plugin and Skills CLI distribute the same skill. Both use the board and CLI set up by `init`.
 
+After pulling a newer version of the fork, run `python ../Kanvas/kanvas.py init .` again to refresh the project's CLI and skill. If you installed the Claude Code plugin, run `claude plugin update kanvas@kanvas-fork --scope local` and open a new Claude Code session.
+
 #### Bring in Jira Cloud issues
 
 Add the [Atlassian MCP server](https://support.atlassian.com/atlassian-ai-gateway/docs/get-started-with-the-atlassian-remote-mcp-server) from the work repo.
