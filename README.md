@@ -125,24 +125,28 @@ python ../Kanvas/kanvas.py init .
 python .agents/skills/kanvas/kanvas.py serve
 ```
 
-`init` creates `kanvas.json` and installs the CLI and the Claude Code skill in the project. Use `python3` if your system uses that command. Open Claude Code from the work repo and use `/kanvas` to start working with the board. Open **Sprint** in the browser to plan the week.
+`init` creates `kanvas.json` and installs the CLI and the Sprint skill in the project. Use `python3` if your system uses that command. Open Claude Code from the work repo and use `/sprint` to start working with the board. Open **Sprint** in the browser to plan the week.
 
-If your team manages Claude Code skills with the [Skills CLI](https://github.com/vercel-labs/skills/blob/main/docs/commands.md), you can install or refresh the skill from the same checkout. Run this from the work repo.
+The skill contains the instructions Claude follows and runs as `/sprint`. The plugin packages the same instructions for installation, updates and scope management through Claude Code's plugin manager. Either option uses the board and CLI set up by `init`.
+
+If your team manages skills with the [Skills CLI](https://github.com/vercel-labs/skills/blob/main/docs/commands.md), run this from the work repo.
 
 ```bash
-npx skills add ../Kanvas/skill --skill kanvas --agent claude-code --copy --yes
+npx skills add ../Kanvas/skill --skill sprint --agent claude-code --copy --yes
 ```
 
 To use Kanvas as a [Claude Code plugin](https://code.claude.com/docs/en/plugins/create-marketplace), register the checkout as a marketplace and install the plugin for the work repo.
 
 ```bash
 claude plugin marketplace add ../Kanvas
-claude plugin install kanvas@kanvas-fork --scope local
+claude plugin install sprint@kanvas-fork --scope local
 ```
 
-Open a new Claude Code session in the work repo and use `/kanvas:kanvas`. The plugin and Skills CLI distribute the same skill. Both use the board and CLI set up by `init`.
+Open a new Claude Code session in the work repo and use `/sprint:sprint`.
 
-After pulling a newer version of the fork, run `python ../Kanvas/kanvas.py init .` again to refresh the project's CLI and skill. If you installed the Claude Code plugin, run `claude plugin update kanvas@kanvas-fork --scope local` and open a new Claude Code session.
+After pulling a newer version of the fork, run `python ../Kanvas/kanvas.py init .` again to refresh the project's CLI and skill. If you installed the Sprint plugin, run `claude plugin update sprint@kanvas-fork --scope local` and open a new Claude Code session.
+
+If you used the original plugin name, disable `kanvas@kanvas-fork` in Claude Code's plugin manager, run `claude plugin marketplace update kanvas-fork`, and install `sprint@kanvas-fork` using the command above.
 
 #### Bring in Jira Cloud issues
 
@@ -290,7 +294,7 @@ You type `kanvas <command>`; `kanvas -h` lists the commands and `kanvas <command
 | `import FILE.canvas` | Migrate a Kanvas 0.x Obsidian board |
 | `export [FILE.html]` | Write a read-only snapshot |
 
-`init` creates `kanvas.json` and installs the agent skill in `.agents/skills/kanvas/` (a copy of `kanvas.py`, `kanvas.html` and `SKILL.md`), and a copy of `SKILL.md` in `.claude/skills/` for Claude Code, which reads skills only from there. Codex, Cursor, Gemini CLI, OpenCode and GitHub Copilot read `.agents/skills/`. When the project has no `AGENTS.md`, it creates one that points agents to the skill. Run without a folder, it picks the folder that already holds a board (the current folder or one above it), else the top folder of the git repository, else the current folder; `kanvas init .` keeps the current folder, for one board per subproject. Apart from the skill files it installs, it never modifies an existing file.
+`init` creates `kanvas.json` and copies `kanvas.py`, `kanvas.html` and `SKILL.md` into `.agents/skills/kanvas/`. It also installs the Sprint skill for Claude Code in `.claude/skills/sprint/`. Codex, Cursor, Gemini CLI, OpenCode and GitHub Copilot read `.agents/skills/`. When the project has no `AGENTS.md`, `init` creates one that points agents to the skill. Run without a folder, it picks the folder that already holds a board (the current folder or one above it), else the top folder of the git repository, else the current folder. Use `kanvas init .` to keep the current folder, for one board per subproject.
 
 In a project without a board, `serve` asks whether to create one, then opens it. Without a person at the terminal, it fails with a message naming `kanvas init`.
 

@@ -1,11 +1,11 @@
 ---
-name: kanvas
+name: sprint
 description: Plan and track work on the project's Kanvas board (kanvas.json), which you share with a human who approves and reviews tasks. Use when the user mentions the board, Kanvas, tasks, planning, "what's next", or a task ID such as DV-03.
 license: MIT
 compatibility: Requires Python 3.8 or later.
 ---
 
-# Kanvas
+# Sprint
 
 The board is `kanvas.json` at the project root. Change it only through the CLI in `.agents/skills/kanvas/`; the CLI enforces the workflow and keeps the file valid:
 

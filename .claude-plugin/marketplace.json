@@ -6,7 +6,7 @@
   },
   "plugins": [
     {
-      "name": "kanvas",
+      "name": "sprint",
       "source": "./",
       "description": "Plan and track project work on a Kanvas board."
     }

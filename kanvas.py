@@ -1971,8 +1971,9 @@ def init_project(target, reason=None, next_steps=True):
     skill_dir = os.path.join(target, ".agents", "skills", "kanvas")
     # Claude Code reads skills only from .claude/skills; the other agents read .agents/skills.
     # Older versions also copied the skill into .cursor and .gemini, and those copies stay current.
-    mirrors = [".claude"] + [
-        d for d in (".cursor", ".gemini") if os.path.isfile(os.path.join(target, d, "skills", "kanvas", "SKILL.md"))
+    mirrors = [(".claude", "sprint")] + [
+        (d, "kanvas") for d in (".cursor", ".gemini")
+        if os.path.isfile(os.path.join(target, d, "skills", "kanvas", "SKILL.md"))
     ]
     try:
         os.makedirs(skill_dir, exist_ok=True)
@@ -1981,11 +1982,18 @@ def init_project(target, reason=None, next_steps=True):
             if os.path.abspath(src) != os.path.abspath(dst):
                 shutil.copyfile(src, dst)
         report.append("installed .agents/skills/kanvas/ (kanvas.py, kanvas.html, SKILL.md)")
-        for base in mirrors:
-            dst_dir = os.path.join(target, base, "skills", "kanvas")
+        for base, name in mirrors:
+            dst_dir = os.path.join(target, base, "skills", name)
             os.makedirs(dst_dir, exist_ok=True)
-            shutil.copyfile(skill_md, os.path.join(dst_dir, "SKILL.md"))
-            report.append(f"installed {base}/skills/kanvas/SKILL.md")
+            dst = os.path.join(dst_dir, "SKILL.md")
+            if base == ".claude" and os.path.isfile(dst):
+                with open(dst, "rb") as existing:
+                    owned = b".agents/skills/kanvas/kanvas.py" in existing.read()
+                if not owned:
+                    report.append(f"kept      {base}/skills/{name}/SKILL.md (existing skill)")
+                    continue
+            shutil.copyfile(skill_md, dst)
+            report.append(f"installed {base}/skills/{name}/SKILL.md")
     except OSError as e:
         raise KanvasError(
             f"Could not write {os.path.relpath(e.filename or skill_dir, target)}: {e.strerror or e}. "

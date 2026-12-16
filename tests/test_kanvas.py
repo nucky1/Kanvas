@@ -1876,6 +1876,15 @@ class InitTests(unittest.TestCase):
         os.makedirs(path, exist_ok=True)
         return path
 
+    def test_init_preserves_an_unrelated_sprint_skill(self):
+        path = os.path.join(self.folder(".claude", "skills", "sprint"), "SKILL.md")
+        original = b"---\nname: sprint\n---\nTeam instructions\n"
+        with open(path, "wb") as f:
+            f.write(original)
+        self.assertIn("kept      .claude/skills/sprint/SKILL.md", self.init())
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), original)
+
     def test_init_refreshes_skill_copies_from_older_versions(self):
         old = os.path.join(self.dir, ".cursor", "skills", "kanvas", "SKILL.md")
         os.makedirs(os.path.dirname(old))
@@ -1897,7 +1906,7 @@ class InitTests(unittest.TestCase):
         self.assertNotIn("created   AGENTS.md", out)
         self.assertIn("add this line to AGENTS.md or CLAUDE.md", out)
         for rel in (".agents/skills/kanvas/kanvas.py", ".agents/skills/kanvas/kanvas.html",
-                    ".agents/skills/kanvas/SKILL.md", ".claude/skills/kanvas/SKILL.md"):
+                    ".agents/skills/kanvas/SKILL.md", ".claude/skills/sprint/SKILL.md"):
             self.assertTrue(os.path.isfile(os.path.join(self.dir, rel)), rel)
         self.assertEqual(os.listdir(os.path.join(self.dir, ".cursor")), [])
         self.assertFalse(os.path.exists(os.path.join(self.dir, ".gemini")))
@@ -2001,7 +2010,7 @@ class InitTests(unittest.TestCase):
     def test_skill_has_frontmatter(self):
         with open(os.path.join(ROOT, "skill", "SKILL.md"), encoding="utf-8") as f:
             text = f.read()
-        self.assertTrue(text.startswith("---\nname: kanvas\ndescription: "), text[:80])
+        self.assertTrue(text.startswith("---\nname: sprint\ndescription: "), text[:80])
 
     def test_version_file_matches_the_script(self):
         """The package takes its version from kanvas.py; the VERSION file must agree."""
