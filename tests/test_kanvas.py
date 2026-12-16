@@ -2510,12 +2510,39 @@ class ServerTests(TempBoard):
         self.assertIn("0/1 done, 1 in review", output)
 
         request.update(today=wednesday, capacity=2, revision=1)
+        self.assertEqual(plan()[0], 400)  # The browser can create a sprint only.
+        args = argparse.Namespace(message="Carry over the review", target=None, capacity=2,
+                                  day_off=None, clear_days_off=False, move=None, revision=1)
+        date_type = kanvas.date
         with mock.patch.object(kanvas, "sprint_holidays", return_value=({}, ["2026"])):
-            self.assertEqual(plan()[0], 200)
+            with mock.patch.object(kanvas, "date", wraps=date_type) as mocked_date:
+                mocked_date.today.return_value = date_type.fromisoformat(wednesday)
+                kanvas.refine_sprint(self.path, self.board(), date_type.fromisoformat(monday), args)
         sprint = self.board()["sprints"][monday]
         self.assertEqual(sprint["days"][monday], ["DV-02"])
         self.assertEqual(sprint["days"][wednesday], ["DV-02", "DV-03"])
         self.assertEqual(sprint["holidays"], {holiday: "Feriado"})
+        self.assertEqual(sprint["history"][0]["note"], "Carry over the review")
+        self.assertIn(f"{wednesday}: DV-03 → DV-02, DV-03", sprint["history"][0]["changes"])
+
+    def test_agent_moves_sprint_tasks_and_records_the_change(self):
+        today = kanvas.date.today()
+        monday = today + kanvas.timedelta(days=7 - today.weekday())
+        days = kanvas.sprint_week(monday)
+        request = {"today": today.isoformat(), "targets": ["DV-03"], "capacity": 2}
+        kanvas.mutate(self.path, lambda board: kanvas.plan_sprint(board, request, days, {days[2]: "Holiday"}, []))
+        flags = ("sprint", "--date", days[0], "--refine", "--revision", "1", "-m", "Shift the delivery")
+        original = self.raw()
+        self.assertIn("same day", self.fails(*flags, "--move", f"DV-02={days[1]}"))
+        self.assertIn("not a remaining workday", self.fails(*flags, "--move", f"DV-03={days[2]}"))
+        self.assertEqual(self.raw(), original)
+        self.run_cli(*flags, "--move", f"DV-03={days[1]}", "--move", f"DV-02={days[1]}", "--as", "claude")
+        sprint = self.board()["sprints"][days[0]]
+        self.assertEqual(sprint["days"][days[1]], ["DV-02", "DV-03"])
+        self.assertEqual(sprint["history"][0]["by"], "claude")
+        self.assertIn("sprint changed", self.fails(*flags, "--move", f"DV-03={days[3]}"))
+        _, output, _ = self.run_cli("sprint", "--date", days[0], "--week", "--history")
+        self.assertIn("Shift the delivery", output)
 
     def test_sprint_uses_capacity_for_a_complete_lower_priority_delivery(self):
         board = self.board()

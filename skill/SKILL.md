@@ -15,7 +15,9 @@ python .agents/skills/kanvas/kanvas.py <command>
 
 Use `python3` where `python` is missing. Never edit `kanvas.json` by hand. The human watches the board in a browser, where your changes appear within a second. It opens with `kanvas serve` when Kanvas is installed, or `python .agents/skills/kanvas/kanvas.py serve`. When Kanvas already runs for another project, this opens the board there and returns at once; otherwise it keeps running until stopped.
 
-For a project using weekly sprints, run `sprint` at the start of the day. Use the day's scheduled tasks and their dependency order to prepare today's plan. When you finish a task, use `finish` with a summary of what is ready and what was verified. Run `sprint` again to report progress. The human can refine the schedule in the board's **Sprint** dialog.
+For a project using weekly sprints, run `sprint` at the start of the day. Use the day's scheduled tasks and their dependency order to prepare today's plan. When you finish a task, use `finish` with a summary of what is ready and what was verified. Run `sprint` again to report progress.
+
+Refine the sprint in conversation with the human. Read `sprint --week --history` before proposing a change. Once the human agrees, use `sprint --refine --revision NUMBER --as NAME -m "Reason for the agreed change"` with the relevant options. Repeat `--target ID` to replace the priority list, use `--capacity N` to change the daily limit, and repeat `--move ID=YYYY-MM-DD` to place scheduled tasks on specific workdays. Use actual task IDs and dates from the board. The command records the reason and the changes, which appear in the board's **Refinement history**.
 
 ## Workflow
 

@@ -179,9 +179,11 @@ Each task in progress shows who started it. A task you start in the board shows 
 
 In a board opened with `kanvas serve`, choose **Sprint → Plan sprint**. Pick a task for each deliverable, put the most important one first and set how many tasks fit in a day. Kanvas schedules approved dependency chains from Monday to Friday. When a chain needs approval or exceeds the remaining capacity, the plan shows why it was deferred.
 
-Kanvas checks national holidays and tourist days in Argentina through [ArgentinaDatos](https://argentinadatos.com/docs/operations/get-feriados). Mark additional days off for your team in the same form. **Refine sprint** lets you revise the remaining schedule, reorder deliverables and retry the calendar lookup if the service was unavailable.
+Kanvas checks national holidays and tourist days in Argentina through [ArgentinaDatos](https://argentinadatos.com/docs/operations/get-feriados). Mark additional days off for your team in the planning form.
 
-**Today** opens the day's agenda. Progress updates as tasks move into review or are marked done, with their notes visible alongside the counts. Use `kanvas sprint` to see the same day's plan and progress in the terminal.
+The **Sprint** view shows a row for each weekday, with its tasks, live progress and completion notes. **Today** jumps to the current day. Use `kanvas sprint` to see the day's plan and progress in the terminal.
+
+Talk through refinements with your agent. It can read `kanvas sprint --week --history` and use `kanvas sprint --refine` to apply agreed changes to the remaining schedule. Use `--move ID=YYYY-MM-DD` to move a task, `--target ID` in priority order to set the deliverables, and `--capacity N` to adjust the daily limit. Each revision requires a reason with `-m`. The web board shows the reason, author, time and changes under **Refinement history**.
 
 ## The board
 

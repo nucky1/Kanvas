@@ -374,18 +374,24 @@ class BrowserSmokeTests(unittest.TestCase):
         self.load()
         self.page.js("document.querySelector('#sprint-open').click()")
         agenda = "document.querySelector('dialog.sprint')"
-        self.page.js(f"{agenda}.querySelectorAll('.sprint-days button')[{day_index}].click()")
+        self.assertEqual(self.page.js(f"{agenda}.querySelectorAll('.sprint-day').length"), 5)
+        day_row = f"{agenda}.querySelectorAll('.sprint-day')[{day_index}]"
         text = self.page.js(f"{agenda}.innerText")
         for label in ("City search endpoint", "Feriado"):
             self.assertIn(label, text)
+        self.assertTrue(self.page.js(f"{day_row}.innerText.includes('City search endpoint')"))
         self.cli("finish", "BE-03", "-m", "Completed the city search")
-        self.until("live progress and completion note", f"{agenda}.innerText.includes('1 in review') && "
-                   f"{agenda}.innerText.includes('Completed the city search')")
+        self.until("live progress and completion note", f"{day_row}.innerText.includes('1 in review') && "
+                   f"{day_row}.innerText.includes('Completed the city search')")
         if weekday < 5:
             self.assertIn("Today's plan", text)
-            self.page.js(f"[...{agenda}.querySelectorAll('button')].find(b => b.textContent === 'Refine sprint').click()")
-            self.until("the refinement fields", f"{agenda}.querySelector('input[type=number]')?.value === '2' && "
-                       f"{agenda}.querySelector('.pick-chip .cid')?.textContent === 'BE-03'")
+        self.assertNotIn("Refine sprint", text)
+        self.page.js(f"{agenda}.querySelector('.sprint-history summary').click()")
+        entry = {"by": "claude", "at": kanvas.now_iso(), "revision": 2, "note": "Agreed to move delivery",
+                 "changes": [f"{days[day_index]}: empty → BE-03"]}
+        kanvas.mutate(self.path, lambda board: board["sprints"][days[0]].update(history=[entry]))
+        self.until("visible refinement history", f"{agenda}.querySelector('.sprint-history').open && "
+                   f"{agenda}.innerText.includes('Agreed to move delivery')")
         self.assertEqual(self.page.logged(), [])
 
     def test_a_task_started_in_the_board_names_the_human_until_an_agent_takes_it_over(self):

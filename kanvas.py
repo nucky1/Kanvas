@@ -902,7 +902,7 @@ def plan_sprint(board, request, days, holidays, unavailable):
         raise KanvasError("Board 'sprints' must be an object")
     previous = sprints.get(week, {})
     if previous.get("revision") != request.get("revision"):
-        raise KanvasError("This sprint changed. Reopen the planner to get the latest plan.")
+        raise KanvasError("This sprint changed. Read the latest plan before trying again.")
     holidays = {**{d: n for d, n in previous.get("holidays", {}).items() if d[:4] in unavailable}, **holidays}
     workdays = [d for d in days if d >= today and d not in holidays and d not in days_off]
     if today > days[-1]:
@@ -965,15 +965,154 @@ def plan_sprint(board, request, days, holidays, unavailable):
     return sprints[week]
 
 
+def move_sprint_tasks(board, sprint, moves, today):
+    tasks = task_map(board)
+    future = {day: ids[:] for day, ids in sprint["days"].items() if day >= today}
+    assigned = {tid: day for day, ids in sprint["days"].items() for tid in ids}
+    for tid, day in moves.items():
+        if tid not in assigned or tid not in tasks or tasks[tid]["state"] in ("review", "done"):
+            raise KanvasError(f"{tid} must be a scheduled task with work still pending")
+        if day not in future or day in sprint["holidays"] or day in sprint["days_off"]:
+            raise KanvasError(f"{day} is not a remaining workday for {tid}")
+        if day != assigned[tid]:
+            if assigned[tid] in future:
+                future[assigned[tid]].remove(tid)
+            future[day].append(tid)
+            assigned[tid] = day
+
+    for day, ids in future.items():
+        if len(ids) > max(sprint["capacity"], len(sprint["days"][day])):
+            raise KanvasError(f"{day} exceeds the sprint's daily capacity")
+        ordered = {}
+        visiting = set()
+
+        def visit(tid):
+            if tid in ordered:
+                return
+            if tid in visiting:
+                raise KanvasError(f"Dependency cycle at {tid}")
+            visiting.add(tid)
+            task = tasks.get(tid)
+            for dep in unmet_deps(task, tasks) if task else []:
+                dep = dep.upper()
+                if dep in assigned and assigned[dep] > day:
+                    raise KanvasError(f"Move {dep} to the same day as {tid} or earlier")
+                if assigned.get(dep) == day:
+                    visit(dep)
+            visiting.remove(tid)
+            ordered[tid] = None
+
+        for tid in ids:
+            visit(tid)
+        sprint["days"][day] = list(ordered)
+
+
+def refine_sprint(path, board, monday, args):
+    days = sprint_week(monday)
+    week = days[0]
+    today = date.today().isoformat()
+    previous = board.get("sprints", {}).get(week)
+    if previous is None:
+        raise KanvasError("Create the sprint in the browser before refining it")
+    if today > days[-1]:
+        raise KanvasError("This sprint has already ended")
+    revision = args.revision if args.revision is not None else previous["revision"]
+    if revision != previous["revision"]:
+        raise KanvasError("This sprint changed. Read the latest plan before trying again.")
+    note = (args.message or "").strip()
+    if not note:
+        raise KanvasError("A refinement needs a summary with --message")
+    moves = {}
+    for move in args.move or []:
+        tid, sep, day = move.partition("=")
+        tid = tid.upper()
+        if not sep or not tid or tid in moves:
+            raise KanvasError("Use --move TASK=YYYY-MM-DD once per task")
+        moves[tid] = sprint_date(day).isoformat()
+    new_days_off = [] if args.clear_days_off else args.day_off
+    replan = not moves or any(value is not None for value in (args.target, args.capacity, new_days_off))
+    holidays, unavailable = sprint_holidays(days) if replan else ({}, [])
+
+    def update(current_board):
+        current = current_board.get("sprints", {}).get(week)
+        if current is None or current["revision"] != revision:
+            raise KanvasError("This sprint changed. Read the latest plan before trying again.")
+        if replan:
+            request = {
+                "today": today, "revision": revision,
+                "targets": args.target if args.target is not None else current["targets"],
+                "capacity": args.capacity if args.capacity is not None else current["capacity"],
+                "days_off": new_days_off if new_days_off is not None else current["days_off"],
+            }
+            sprint = plan_sprint(current_board, request, days, holidays, unavailable)
+        else:
+            sprint = {**current, "revision": revision + 1,
+                      "days": {day: ids[:] for day, ids in current["days"].items()}}
+            current_board["sprints"][week] = sprint
+        if moves:
+            move_sprint_tasks(current_board, sprint, moves, today)
+        changes = []
+        def describe(value):
+            if isinstance(value, dict):
+                return ", ".join(f"{day} ({name})" for day, name in value.items()) or "none"
+            if isinstance(value, list):
+                return ", ".join(value) or "none"
+            return str(value)
+
+        for field, label in (("targets", "Delivery priority"), ("capacity", "Tasks per day"),
+                             ("days_off", "Team days off"), ("holidays", "Holidays"),
+                             ("unavailable", "Unverified calendar years")):
+            if sprint[field] != current[field]:
+                changes.append(f"{label}: {describe(current[field])} → {describe(sprint[field])}")
+        if sprint["deferred"] != current["deferred"]:
+            deferred = [f"{item['id']} ({item['reason']})" for item in sprint["deferred"]]
+            changes.append(f"Deferred deliveries: {describe(deferred)}")
+        for day in days:
+            old, new = current["days"].get(day, []), sprint["days"][day]
+            if old != new:
+                changes.append(f"{day}: {', '.join(old) or 'empty'} → {', '.join(new) or 'empty'}")
+        sprint["history"] = [*current.get("history", []),
+                             {"revision": sprint["revision"], "at": now_iso(), "by": actor(args),
+                              "note": note, "changes": changes}]
+        return sprint
+
+    return mutate(path, update)
+
+
 def cmd_sprint(args):
-    board = load_board(board_path(args))
+    path = board_path(args)
+    board = load_board(path)
     day = sprint_date(args.date) if args.date else date.today()
     iso = day.isoformat()
-    monday = (day - timedelta(days=day.weekday())).isoformat()
-    sprint = board.get("sprints", {}).get(monday)
+    monday = day - timedelta(days=day.weekday())
+    if args.refine:
+        sprint = refine_sprint(path, board, monday, args)
+        print(f"Saved sprint revision {sprint['revision']}")
+    else:
+        if any(value is not None for value in (args.message, args.target, args.capacity, args.day_off,
+                                               args.move, args.revision)) or args.clear_days_off:
+            raise KanvasError("Use --refine to change the sprint")
+        sprint = board.get("sprints", {}).get(monday.isoformat())
     if sprint is None:
         print("No sprint for this week. Open Sprint in the browser to plan it.")
         return
+    if args.week or args.refine:
+        print(f"Week of {monday.isoformat()} (revision {sprint['revision']})")
+        print(f"Capacity: {sprint['capacity']} tasks per day")
+        print(f"Delivery priority: {', '.join(sprint['targets'])}")
+        for planned_day, ids in sprint["days"].items():
+            off = sprint["holidays"].get(planned_day) or ("Day off" if planned_day in sprint["days_off"] else "")
+            entries = ", ".join(ids) or "No tasks"
+            print(f"  {planned_day}  {entries}" + (f" ({off})" if off else ""))
+    if args.history:
+        for entry in sprint.get("history", []):
+            print(f"Revision {entry['revision']} · {entry['at']} · {entry['by']}: {entry['note']}")
+            for change in entry["changes"]:
+                print(f"  {change}")
+        if not sprint.get("history"):
+            print("No refinements recorded")
+    if sprint["unavailable"]:
+        print(f"Could not verify holidays for {', '.join(sprint['unavailable'])}")
     print(f"Plan for {iso}")
     tasks = task_map(board)
     planned = sprint["days"].get(iso, [])
@@ -2697,6 +2836,8 @@ class BoardHandler(BaseHTTPRequestHandler):
             days = sprint_week(monday)
             if today.isoformat() > days[-1]:
                 raise KanvasError("This sprint has already ended")
+            if request.get("revision") is not None:
+                raise KanvasError("Refine the sprint through the CLI")
             holidays, unavailable = sprint_holidays(days)
             mutate(path, lambda board: plan_sprint(board, request, days, holidays, unavailable))
         except (KanvasError, ValueError, OverflowError, OSError) as e:
@@ -3294,6 +3435,17 @@ def build_parser():
     add("check", cmd_check, "validate the board (exit code 1 on errors)")
     p = add("sprint", cmd_sprint, "show the sprint's daily plan and live progress")
     p.add_argument("--date", help="plan date in YYYY-MM-DD format (default: today)")
+    p.add_argument("--week", action="store_true", help="also show the weekly schedule and priorities")
+    p.add_argument("--history", action="store_true", help="also show the refinement log")
+    p.add_argument("--refine", action="store_true", help="adjust the remaining schedule and record the change")
+    p.add_argument("-m", "--message", help="reason for the refinement")
+    p.add_argument("--revision", type=int, help="require the sprint revision you reviewed")
+    p.add_argument("--target", action="append", help="replace delivery priorities, one task ID per flag")
+    p.add_argument("--capacity", type=int, help="change the number of tasks per day")
+    off = p.add_mutually_exclusive_group()
+    off.add_argument("--day-off", action="append", help="replace team days off, one date per flag")
+    off.add_argument("--clear-days-off", action="store_true", help="clear team days off")
+    p.add_argument("--move", action="append", metavar="TASK=DATE", help="move a scheduled task to a specific workday")
 
     p = add("start", cmd_start, "start a ready task (todo -> doing), or take over one the human started in the board")
     p.add_argument("id")
