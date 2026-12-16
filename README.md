@@ -187,7 +187,7 @@ In a board opened with `kanvas serve`, choose **Sprint → Plan sprint**. Pick a
 
 Kanvas checks national holidays and tourist days in Argentina through [ArgentinaDatos](https://argentinadatos.com/docs/operations/get-feriados). Mark additional days off for your team in the planning form.
 
-The **Sprint** view shows a row for each weekday, with its tasks, live progress and completion notes. **Today** jumps to the current day. Use `kanvas sprint` to see the day's plan and progress in the terminal.
+The **Board** shows a horizontal lane for each weekday of the current sprint. The date and live progress appear on the left, and each card appears under its current status. Tasks without a date appear below the week. Open a card to read its completion notes. To display another week's sprint, find it under **Sprint** and choose **Show on board**. Use `kanvas sprint` to see the day's plan and progress in the terminal.
 
 Talk through refinements with your agent. It can read `kanvas sprint --week --history` and use `kanvas sprint --refine` to apply agreed changes to the remaining schedule. Use `--move ID=YYYY-MM-DD` to move a task, `--target ID` in priority order to set the deliverables, and `--capacity N` to adjust the daily limit. Each revision requires a reason with `-m`. The web board shows the reason, author, time and changes under **Refinement history**.
 

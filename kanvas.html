@@ -307,6 +307,24 @@ button.yolo-go, button.yolo-go:hover { border: 0; color: var(--yolo-ink); font-w
 .kcard .cid { flex: none; white-space: nowrap; }
 .kcard .gchip { min-width: 0; }
 .kcard .gchip > span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#kanban.sprint-board { display: block; overflow: auto; --date-width: 124px; --state-width: 182px; }
+.sprint-grid { display: grid; grid-template-columns: var(--date-width) repeat(var(--state-count), minmax(var(--state-width), 1fr)); min-width: calc(var(--date-width) + var(--state-count) * var(--state-width)); }
+.sprint-lane { display: contents; }
+.sprint-board .col { min-width: 0; max-width: none; border: 0; border-radius: 0; }
+.sprint-board .sprint-cell { min-height: 65px; padding: 8px; gap: 8px; border-top: 1px solid var(--border-strong); }
+.sprint-board .sprint-cell + .sprint-cell { border-left: 1px solid var(--border); }
+.sprint-board .sprint-state { position: sticky; top: 0; z-index: 2; scroll-snap-align: start; }
+.sprint-board .sprint-state .col-head { height: auto; min-height: 42px; flex-wrap: wrap; padding: 6px 8px; gap: 6px; }
+.sprint-board .sprint-date { position: sticky; left: 0; z-index: 1; padding: 10px 8px; background: var(--surface); border-top: 1px solid var(--border-strong); overflow-wrap: anywhere; }
+.sprint-board .sprint-date-head { top: 0; z-index: 3; border-top: 0; font-weight: 650; }
+.sprint-date time, .sprint-date small { display: block; }
+.sprint-date small { color: var(--muted); margin-top: 3px; }
+.sprint-board .sprint-lane[aria-current="date"] > * { border-top-color: var(--accent); }
+.sprint-board .sprint-lane[aria-current="date"] > .sprint-date { color: var(--accent); }
+@media (max-width: 640px), (pointer: coarse) and (max-device-width: 480px), (pointer: coarse) and (max-device-height: 480px) {
+  #kanban.sprint-board { --date-width: 84px; --state-width: min(340px, calc(100vw - 106px)); scroll-padding-left: calc(var(--date-width) + 10px); }
+  .sprint-board .sprint-cell { scroll-snap-align: none; }
+}
 .gchip { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted); }
 .icon.gtag, .ctx-menu :is(button, a.item) .icon.gtag { color: var(--g, var(--faint)); }
 .gtag svg { width: 13px; height: 13px; fill: color-mix(in srgb, var(--g, var(--faint)) 28%, transparent); }
@@ -490,26 +508,17 @@ body.picking .card { cursor: pointer; }
 body.multi .zoombar { display: none; }
 .card.pick-off, .kcard.pick-off { opacity: .3; cursor: not-allowed !important; }
 .dlg-actions { display: flex; flex-direction: row-reverse; gap: 8px; margin-top: 4px; }
-dialog.sprint { width: min(940px, calc(100vw - 24px)); max-height: calc(var(--vv-height, 100dvh) - 16px); }
+dialog.sprint { width: min(720px, calc(100vw - 24px)); max-height: calc(var(--vv-height, 100dvh) - 16px); }
 .sprint-nav, .sprint-off { display: flex; gap: 6px; flex-wrap: wrap; }
 .sprint-nav { align-items: center; justify-content: space-between; }
-.sprint-days { display: grid; gap: 8px; }
-.sprint-day { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(0, 4fr); gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
-.sprint-day[aria-current="date"] { border-color: var(--accent); }
-.sprint-day h4 { margin: 0; }
-.sprint-day ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
-.sprint-day-head { display: grid; align-content: start; gap: 4px; }
-.sprint-day-head small { color: var(--muted); }
 .sprint-history summary { cursor: pointer; font-weight: 600; }
 .sprint-history li { padding-top: 8px; }
-@media (max-width: 540px) { .sprint-day { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
 .sprint-section { display: grid; gap: 8px; border-top: 1px solid var(--border); padding-top: 12px; }
 .sprint-section h4 { margin: 0; }
 .sprint-section ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 5px; }
 .sprint-row { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
 .sprint-row button { text-align: left; }
 .sprint-row small { color: var(--muted); text-align: right; }
-.sprint-summary { white-space: pre-wrap; overflow-wrap: anywhere; }
 #sprint-open { white-space: nowrap; }
 .group-rows { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow-y: auto; }
 .group-row { display: grid; grid-template-columns: 14px 1fr 64px auto; gap: 8px; align-items: center; }
@@ -3559,18 +3568,62 @@ function setupGraphInput() {
 function renderKanban() {
   const columns = VIEW_STATES.filter((s) => !(prefs.hideDone && s === "done") && (!ui.states.size || ui.states.has(s)));
   const tasks = boardOrder(board).filter(matches);
-  $("#kanban").replaceChildren(...columns.map((s) => {
+  const kb = $("#kanban");
+  const week = boardSprintWeek || sprintMonday(sprintToday());
+  const sprint = columns.length ? board.sprints?.[week] : null;
+  kb.classList.toggle("sprint-board", !!sprint);
+  kb.replaceChildren(...(sprint ? [renderSprintGrid(week, sprint, columns, tasks)] : columns.map((s) => {
     const items = tasks.filter((t) => vstate(t) === s);
-    const head = h("div", { class: "col-head" }, h("span", { class: "dot" }), LABEL[s], h("span", { class: "count" }, items.length));
-    if (s === "proposed" && items.length && !store.readOnly) {
-      head.append(h("button", { title: "Approve every proposal in this column", onclick: () => approveAll(items) }, icon("check"), "Approve all"));
-    }
     const body = h("div", { class: "col-body", role: items.length ? "listbox" : null, "aria-label": items.length ? LABEL[s] : null },
       items.length ? items.map(kanbanCard) : h("div", { class: "col-empty" }, s === "blocked" ? "Nothing is blocked" : "Empty"));
-    return acceptDrops(h("div", { class: `col s-${s}`, "data-state": s }, head, body), s);
-  }));
+    return acceptDrops(h("div", { class: `col s-${s}`, "data-state": s }, kanbanHeader(s, items), body), s);
+  })));
   renderColTabs(columns, tasks);
   markPress();
+}
+
+let boardSprintWeek = null;
+
+function kanbanHeader(state, items) {
+  const head = h("div", { class: "col-head" }, h("span", { class: "dot" }), LABEL[state], h("span", { class: "count" }, items.length));
+  if (state === "proposed" && items.length && !store.readOnly) {
+    head.append(h("button", { title: "Approve every proposal in this column", onclick: () => approveAll(items) }, icon("check"), "Approve all"));
+  }
+  return head;
+}
+
+function renderSprintGrid(week, sprint, columns, tasks) {
+  const today = sprintToday();
+  const days = Array.from({ length: 5 }, (_, i) => sprintShift(week, i));
+  const scheduled = new Map(days.flatMap((day) => (sprint.days[day] || []).map((id) => [key(id), day])));
+  const visible = new Map(tasks.map((task) => [key(task.id), task]));
+  const queues = days.map((day) => [day, (sprint.days[day] || []).filter((id) =>
+    scheduled.get(key(id)) === day).map((id) => visible.get(key(id))).filter(Boolean)]);
+  queues.push([null, tasks.filter((task) => !scheduled.has(key(task.id)))]);
+  const grid = h("div", { class: "sprint-grid", style: `--state-count: ${columns.length}` },
+    h("div", { class: "sprint-date sprint-date-head" }, "Sprint date"),
+    columns.map((s) => acceptDrops(h("div", { class: `col sprint-state s-${s}`, "data-state": s },
+      kanbanHeader(s, tasks.filter((task) => vstate(task) === s))), s)));
+  for (const [day, items] of queues) {
+    if (!day && !items.length) continue;
+    const label = day ? sprintDateLabel(day) : "Unscheduled";
+    const off = day && (sprint.holidays[day] || (sprint.days_off.includes(day) ? "Day off" : ""));
+    const planned = day ? (sprint.days[day] || []).filter((id) => scheduled.get(key(id)) === day).map(get).filter(Boolean) : [];
+    const done = planned.filter((task) => task.state === "done").length;
+    const review = planned.filter((task) => task.state === "review").length;
+    grid.append(h("section", { class: "sprint-lane", "data-day": day || "", "aria-label": label,
+      "aria-current": day === today ? "date" : null },
+      h("div", { class: "sprint-date" }, day ? h("time", { datetime: day }, label) : label,
+        day === today ? h("small", {}, "Today") : null, off ? h("small", {}, off) : null,
+        planned.length ? h("small", {}, `${done}/${planned.length} done${review ? ` · ${review} in review` : ""}`) : null),
+      columns.map((s) => {
+        const cards = items.filter((task) => vstate(task) === s);
+        return acceptDrops(h("div", { class: `col sprint-cell s-${s}`, "data-state": s,
+          role: cards.length ? "listbox" : null, "aria-label": cards.length ? `${label}, ${LABEL[s]}` : null },
+          cards.map(kanbanCard)), s);
+      })));
+  }
+  return grid;
 }
 
 // Columns, and on phones the states in the row above them, take the cards a mouse drags there.
@@ -3626,14 +3679,18 @@ function showColumn(s) {
   if (!col) return;
   colAim = s;
   const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
-  kb.scrollTo({ left: col.offsetLeft - (parseFloat(getComputedStyle(kb).scrollPaddingLeft) || 0), behavior: smooth ? "smooth" : "auto" });
+  const offset = col.getBoundingClientRect().left - kb.getBoundingClientRect().left + kb.scrollLeft;
+  const dateWidth = kb.querySelector(".sprint-date-head")?.offsetWidth || 0;
+  const padding = parseFloat(getComputedStyle(kb).scrollPaddingLeft) || dateWidth;
+  kb.scrollTo({ left: offset - padding, behavior: smooth ? "smooth" : "auto" });
   markColumn();
 }
 
 function markColumn() {
-  const kb = $("#kanban"), r = kb.getBoundingClientRect(), cols = [...kb.children];
+  const kb = $("#kanban"), r = kb.getBoundingClientRect(), cols = [...kb.querySelectorAll(":scope > .col, .sprint-state")];
+  const dateWidth = kb.querySelector(".sprint-date-head")?.offsetWidth || 0;
   const atEnd = kb.scrollLeft > 0 && kb.scrollLeft >= kb.scrollWidth - kb.clientWidth - 1;
-  const i = columnInView(cols.map((c) => { const b = c.getBoundingClientRect(); return [b.left, b.right]; }), r.left, r.right, atEnd);
+  const i = columnInView(cols.map((c) => { const b = c.getBoundingClientRect(); return [b.left, b.right]; }), r.left + dateWidth, r.right, atEnd);
   const cur = i < 0 ? null : cols[i].dataset.state;
   if (cur === colAim) colAim = null;
   for (const tab of $("#col-tabs").children) {
@@ -4471,8 +4528,8 @@ function sprintDateLabel(day) {
 
 function openSprint() {
   if (!board || sprintDialog || picking) return;
-  sprintDay = sprintToday();
-  sprintFollowsToday = true;
+  sprintDay = boardSprintWeek || sprintToday();
+  sprintFollowsToday = !boardSprintWeek;
   const dlg = sprintDialog = h("dialog", { class: "dlg sprint", tabindex: "-1", "aria-label": "Sprint" });
   dlg.addEventListener("cancel", (event) => { if (sprintSaving) event.preventDefault(); });
   dlg.addEventListener("close", () => {
@@ -4502,14 +4559,17 @@ function renderSprint() {
     button("‹", () => move(sprintShift(week, -7)), { "aria-label": "Previous week" }),
     h("strong", {}, `${sprintDateLabel(week)} – ${sprintDateLabel(days[4])}`),
     button("›", () => move(sprintShift(week, 7)), { "aria-label": "Next week" }),
-    button("Today", () => {
-      move(today, true);
-      sprintDialog.querySelector('[aria-current="date"]')?.scrollIntoView({ block: "nearest" });
-    }, { "aria-label": "Today" }));
+    button("This week", () => move(today, true), { "aria-label": "This week" }));
   const close = button("Close", () => sprintDialog.close());
-  const action = canPlan ? button("Plan sprint", () => createSprint(week, days), { class: "primary" }) : null;
+  const action = canPlan ? button("Plan sprint", () => createSprint(week, days), { class: "primary" })
+    : sprint ? button("Show on board", () => {
+      boardSprintWeek = week === sprintMonday(today) ? null : week;
+      sprintDialog.close();
+      setView("board");
+      $("#kanban").scrollTop = 0;
+    }, { class: "primary" }) : null;
   const historyOpen = sprintDialog.querySelector(".sprint-history")?.open;
-  const content = sprint ? sprintAgenda(sprint, days, today, historyOpen)
+  const content = sprint ? sprintDetails(sprint, historyOpen)
     : [h("p", {}, "No sprint planned for this week."),
        store?.kind !== "server" ? h("p", {}, "Open with Kanvas serve to plan a sprint and check holidays.") : null];
   const focusLabel = sprintDialog.contains(document.activeElement) && document.activeElement.getAttribute("aria-label");
@@ -4520,7 +4580,7 @@ function renderSprint() {
   }
 }
 
-function sprintAgenda(sprint, days, today, historyOpen) {
+function sprintDetails(sprint, historyOpen) {
   const latest = new Map(Object.entries(sprint.days).flatMap(([day, ids]) => ids.map((id) => [id, day])));
   const taskLink = (id) => {
     const task = get(id);
@@ -4532,26 +4592,9 @@ function sprintAgenda(sprint, days, today, historyOpen) {
   const line = (id, status) => h("div", { class: "sprint-row" }, taskLink(id), h("small", {}, status));
   const deferred = new Map(sprint.deferred.map(({ id, reason }) => [id, reason]));
   const history = sprint.history || [];
-  const weekRows = days.map((day) => {
-    const rows = (sprint.days[day] || []).map((id) => ({ id, task: get(id) }));
-    const done = rows.filter(({ task }) => task?.state === "done").length;
-    const review = rows.filter(({ task }) => task?.state === "review").length;
-    const off = sprint.holidays[day] || (sprint.days_off.includes(day) ? "Day off" : "");
-    return h("section", { class: "sprint-day", "aria-current": day === today ? "date" : null },
-      h("div", { class: "sprint-day-head" }, h("h4", {}, sprintDateLabel(day)),
-        day === today ? h("small", {}, "Today's plan") : null,
-        rows.length ? h("small", {}, `${done} of ${rows.length} done · ${review} in review`) : null),
-      h("div", {}, off ? h("p", {}, off) : null,
-        rows.length ? h("ul", {}, rows.map(({ id, task }) => h("li", {},
-          line(id, task ? LABEL[vstate(task)] : "Removed"),
-          task && ["review", "done"].includes(task.state) && task.notes.length ?
-            h("p", { class: "sprint-summary" }, task.notes[task.notes.length - 1].text) : null))) :
-          !off ? h("p", {}, "No tasks scheduled.") : null));
-  });
   return [
     sprint.unavailable.length ? h("p", { role: "status" },
       `Could not verify holidays for ${sprint.unavailable.join(", ")}.`) : null,
-    h("div", { class: "sprint-days", role: "group", "aria-label": "Sprint days" }, weekRows),
     h("section", { class: "sprint-section" }, h("h4", {}, "Deliverables in priority order"),
       h("ul", {}, sprint.targets.map((id) => h("li", {}, line(id, deferred.get(id) ||
         (get(id)?.state === "done" ? "Done" : latest.has(id) ? sprintDateLabel(latest.get(id)) : "Removed")))))),

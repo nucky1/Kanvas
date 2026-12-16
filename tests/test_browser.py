@@ -363,7 +363,7 @@ class BrowserSmokeTests(unittest.TestCase):
                    timeout=5)
         self.assertEqual(self.page.logged(), [])
 
-    def test_sprint_agenda_shows_holidays_and_live_review_progress(self):
+    def test_sprint_board_aligns_status_columns_by_date_with_live_progress(self):
         today = kanvas.date.today()
         weekday = today.weekday()
         days = kanvas.sprint_week(today - kanvas.timedelta(days=weekday))
@@ -372,20 +372,25 @@ class BrowserSmokeTests(unittest.TestCase):
         holiday = days[(day_index + 1) % 5]
         kanvas.mutate(self.path, lambda board: kanvas.plan_sprint(board, request, days, {holiday: "Feriado"}, []))
         self.load()
+        self.page.js("document.querySelector('#view-board').click()")
+        day_row = f"document.querySelector('.sprint-lane[data-day=\"{days[day_index]}\"]')"
+        self.until("scheduled work in its date and status", f"!!{day_row}?.querySelector('.s-doing [data-id=BE-03]')")
+        self.assertEqual(self.page.js("document.querySelectorAll('.sprint-date time').length"), 5)
+        self.assertTrue(self.page.js("document.querySelector('#kanban').innerText.includes('Feriado')"))
+        self.assertTrue(self.page.js("""!!document.querySelector('.sprint-lane[data-day=""] [data-id=FE-04]')"""))
+        self.assertTrue(self.page.js(f"""(() => {{
+          const lane = {day_row}, date = lane.querySelector('time'), cell = lane.querySelector('.s-doing');
+          const header = document.querySelector('.sprint-state.s-doing');
+          return date.getBoundingClientRect().right <= cell.getBoundingClientRect().left &&
+                 cell.getBoundingClientRect().left === header.getBoundingClientRect().left;
+        }})()"""))
+        self.cli("finish", "BE-03", "-m", "Completed the city search")
+        self.until("live progress in the same date", f"{day_row}.innerText.includes('1 in review') && "
+                   f"!!{day_row}.querySelector('.s-review [data-id=BE-03]')")
+        if weekday < 5:
+            self.assertEqual(self.page.js(f"{day_row}.getAttribute('aria-current')"), "date")
         self.page.js("document.querySelector('#sprint-open').click()")
         agenda = "document.querySelector('dialog.sprint')"
-        self.assertEqual(self.page.js(f"{agenda}.querySelectorAll('.sprint-day').length"), 5)
-        day_row = f"{agenda}.querySelectorAll('.sprint-day')[{day_index}]"
-        text = self.page.js(f"{agenda}.innerText")
-        for label in ("City search endpoint", "Feriado"):
-            self.assertIn(label, text)
-        self.assertTrue(self.page.js(f"{day_row}.innerText.includes('City search endpoint')"))
-        self.cli("finish", "BE-03", "-m", "Completed the city search")
-        self.until("live progress and completion note", f"{day_row}.innerText.includes('1 in review') && "
-                   f"{day_row}.innerText.includes('Completed the city search')")
-        if weekday < 5:
-            self.assertIn("Today's plan", text)
-        self.assertNotIn("Refine sprint", text)
         self.page.js(f"{agenda}.querySelector('.sprint-history summary').click()")
         entry = {"by": "claude", "at": kanvas.now_iso(), "revision": 2, "note": "Agreed to move delivery",
                  "changes": [f"{days[day_index]}: empty → BE-03"]}
